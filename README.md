@@ -24,59 +24,7 @@ Google Calendar sync is available when configured. Outlook sync remains planned 
 
 ## Telegram Bot Setup
 
-The app talks to Telegram through a bot token and restricts commands to one allowed Telegram user id.
-
-1. Open Telegram and start a chat with `@BotFather`.
-2. Send `/newbot`.
-3. Choose a display name, such as `Calendar Reminder Bot`.
-4. Choose a bot username ending in `bot`, such as `my_calendar_reminder_bot`.
-5. Copy the token BotFather gives you. It looks like `123456789:AA...` and should be kept private.
-6. Open Telegram and message `@userinfobot`.
-7. Copy your numeric user id from its response.
-
-For Docker, copy the container env template and fill in the token and user id:
-
-```powershell
-Copy-Item .\compose.env.example .\compose.env
-notepad .\compose.env
-```
-
-Use this shape:
-
-```env
-TELEGRAM_BOT_TOKEN=your-token-from-botfather
-ALLOWED_TELEGRAM_USER_ID=your-numeric-telegram-user-id
-LOCAL_TIMEZONE=America/New_York
-DAILY_DIGEST_TIME=06:00
-NAG_TIMES=08:00,13:00,19:00
-LOG_LEVEL=INFO
-LOG_FILE_PATH=/data/logs/calendar-reminder-bot.log
-LOG_MAX_BYTES=1048576
-LOG_BACKUP_COUNT=3
-BACKUP_DIR=/data/backups
-WEB_UI_ENABLED=1
-WEB_UI_PORT=8765
-WEB_UI_TOKEN=
-GOOGLE_SYNC_ENABLED=0
-GOOGLE_SYNC_TIME=05:30
-GOOGLE_LOOKAHEAD_DAYS=90
-GOOGLE_CALENDAR_IDS=primary
-GOOGLE_CREDENTIALS_PATH=secrets/google_credentials.json
-GOOGLE_TOKEN_PATH=secrets/google_token.json
-```
-
-Docker Compose fixes `DATABASE_PATH=/data/reminders.sqlite3` for the container, and the image sets `WEB_UI_CONFIG_PATH=/app/compose.env` so the Admin page can edit non-secret settings in `compose.env`.
-
-Set `GOOGLE_CALENDAR_IDS=all` to sync every Google calendar visible to the authorized account.
-If the same Google invitation appears on more than one synced calendar, the bot consolidates those copies into one reminder.
-
-Before scheduled messages can reach you, open a direct chat with your new bot and send:
-
-```text
-/start
-```
-
-Telegram does not allow bots to initiate direct conversations until you start the chat first. The app silently ignores commands from any Telegram user whose id does not match `ALLOWED_TELEGRAM_USER_ID`.
+The app talks to Telegram through a bot token and restricts commands to one allowed Telegram user id. For the full BotFather walkthrough, user id lookup, env file choice, and the required `/start` step, see [docs/setup-telegram.md](docs/setup-telegram.md).
 
 Once the bot is running, reminder messages sent by `/add`, `/list`, `/today`, `/overdue`, `/upcoming`, and scheduled reminders include inline action buttons so you can manage items without typing commands.
 
@@ -84,20 +32,28 @@ Once the bot is running, reminder messages sent by `/add`, `/list`, `/today`, `/
 
 Docker is the recommended runtime if you want the bot to run independently of a Windows login session. Telegram polling is outbound-only, so the container does not need any exposed ports.
 
-1. Complete the Telegram bot setup above.
-2. Start the bot:
+1. Complete [docs/setup-telegram.md](docs/setup-telegram.md).
+2. Copy the container env template and fill in at least `TELEGRAM_BOT_TOKEN` and `ALLOWED_TELEGRAM_USER_ID`:
+
+```powershell
+Copy-Item .\compose.env.example .\compose.env
+notepad .\compose.env
+```
+
+The template includes timezone, nag schedule, web UI, and Google sync settings.
+3. Start the bot:
 
 ```powershell
 docker compose up -d --build
 ```
 
-3. Watch logs:
+4. Watch logs:
 
 ```powershell
 docker compose logs -f calendar-reminder-bot
 ```
 
-SQLite data is persisted in the host `data` folder. See [docs/docker.md](docs/docker.md) for more container runtime details.
+For data persistence, container lifecycle, database initialization, operations, and runtime notes, see [docs/docker.md](docs/docker.md).
 
 For Google Calendar OAuth setup and calendar IDs, see [docs/setup-google-calendar.md](docs/setup-google-calendar.md).
 
@@ -109,17 +65,17 @@ The Docker runtime exposes a local management UI at:
 http://localhost:8765
 ```
 
-The UI is bound to `127.0.0.1` on the host, so it is only reachable from this computer by default. It can list and manage reminders, help authorize Google Calendar, and use the Admin page to run sync, create backups/exports, show health, and edit non-secret settings in `compose.env`. Settings changes require a container restart:
+It can manage reminders, help authorize Google Calendar, and use the Admin page to run sync, create backups and exports, show health, and edit non-secret settings. Settings changes require a container restart:
 
 ```powershell
 docker compose up -d --force-recreate
 ```
 
-For optional Basic Auth, set `WEB_UI_TOKEN` in `compose.env`; use username `admin` and that token as the password. See [docs/web-ui.md](docs/web-ui.md) for details.
+For duplicate cleanup, Google auth details, optional Basic Auth, and security notes, see [docs/web-ui.md](docs/web-ui.md).
 
 ## Local Python Setup
 
-1. Complete the Telegram bot setup above.
+1. Complete [docs/setup-telegram.md](docs/setup-telegram.md).
 2. Create `.env` from `.env.example` and fill in the same token, allowed user id, and timezone. The template also includes local-only settings such as `DATABASE_PATH`, `WEB_UI_HOST`, and `WEB_UI_CONFIG_PATH=.env` if you want the local web UI Admin page to edit non-secret settings.
 3. From PowerShell, run:
 
