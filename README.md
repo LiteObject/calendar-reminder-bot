@@ -8,7 +8,7 @@ Google Calendar sync is available when configured. Outlook sync remains planned 
 
 - Local SQLite database initialized from the planned schema
 - Owner-only Telegram access
-- `/add`, `/list`, `/today`, `/overdue`, `/upcoming`, `/health`, `/done`, `/snooze`, `/delete`, `/ignore`, `/sync`, `/help`
+- `/start`, `/add`, `/list`, `/today`, `/overdue`, `/upcoming`, `/health`, `/done`, `/snooze`, `/delete`, `/ignore`, `/sync`, `/help`
 - `/backup` creates and sends a SQLite backup; `/export` creates and sends a JSON export
 - Inline Telegram buttons for `Done`, `Snooze 1 day`, `Snooze 3 days`, and `Ignore`
 - Google Calendar sync through `/sync` and an optional daily scheduled sync
@@ -65,6 +65,8 @@ GOOGLE_CREDENTIALS_PATH=secrets/google_credentials.json
 GOOGLE_TOKEN_PATH=secrets/google_token.json
 ```
 
+Docker Compose fixes `DATABASE_PATH=/data/reminders.sqlite3` for the container, and the image sets `WEB_UI_CONFIG_PATH=/app/compose.env` so the Admin page can edit non-secret settings in `compose.env`.
+
 Set `GOOGLE_CALENDAR_IDS=all` to sync every Google calendar visible to the authorized account.
 If the same Google invitation appears on more than one synced calendar, the bot consolidates those copies into one reminder.
 
@@ -118,7 +120,7 @@ For optional Basic Auth, set `WEB_UI_TOKEN` in `compose.env`; use username `admi
 ## Local Python Setup
 
 1. Complete the Telegram bot setup above.
-2. Create `.env` from `.env.example` and fill in the same token, allowed user id, and timezone.
+2. Create `.env` from `.env.example` and fill in the same token, allowed user id, and timezone. The template also includes local-only settings such as `DATABASE_PATH`, `WEB_UI_HOST`, and `WEB_UI_CONFIG_PATH=.env` if you want the local web UI Admin page to edit non-secret settings.
 3. From PowerShell, run:
 
 ```powershell
@@ -163,7 +165,7 @@ Date parsing is intentionally friendly, but simple phrases work best. Use `|`, `
 
 ## Runtime Notes
 
-- Keep `.env` and `data/reminders.sqlite3` local; both are ignored by Git.
+- Keep `.env`, `compose.env`, and `data/reminders.sqlite3` local; they are ignored by Git and may contain machine-specific or secret configuration.
 - Keep `secrets/google_credentials.json` and `secrets/google_token.json` local; both are ignored by Git.
 - Telegram scheduled messages require that the user has started a chat with the bot at least once.
 - The app uses long polling, so only one instance should be running at a time.
