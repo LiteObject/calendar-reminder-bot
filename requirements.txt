@@ -1,0 +1,8 @@
+APScheduler>=3.10,<4
+dateparser>=1.2,<2
+google-api-python-client>=2.151,<3
+google-auth-httplib2>=0.2,<1
+google-auth-oauthlib>=1.2,<2
+python-dotenv>=1.0,<2
+python-telegram-bot>=21.0,<22
+tzdata>=2024.1

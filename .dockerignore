@@ -1,0 +1,15 @@
+.env
+.env/
+.venv/
+compose.env
+data/
+secrets/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.git/
+.gitignore
+google_token.json
+microsoft_token_cache.bin

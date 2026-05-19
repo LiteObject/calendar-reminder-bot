@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+.env
+compose.env
+data/
+secrets/
+*.sqlite3
+*.db
+
+google_token.json
+src/credentials.json
+microsoft_token_cache.bin

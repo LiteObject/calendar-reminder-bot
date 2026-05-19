@@ -1,0 +1,15 @@
+services:
+  calendar-reminder-bot:
+    build: .
+    image: calendar-reminder-bot:local
+    restart: unless-stopped
+    env_file:
+      - compose.env
+    environment:
+      DATABASE_PATH: /data/reminders.sqlite3
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - ./compose.env:/app/compose.env
+      - ./data:/data
+      - ./secrets:/app/secrets
