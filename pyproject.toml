@@ -23,3 +23,6 @@ calendar-reminder-bot = "calendar_reminder_bot.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+calendar_reminder_bot = ["static/*.css"]
