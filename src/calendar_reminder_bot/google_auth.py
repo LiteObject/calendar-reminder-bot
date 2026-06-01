@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlparse
 
 from google.auth.exceptions import GoogleAuthError as GoogleLibraryAuthError
 from google.oauth2.credentials import Credentials
@@ -22,6 +24,15 @@ class GoogleAuthStatus:
     token_exists: bool
     token_ready: bool
     message: str
+
+
+def enable_local_oauth_transport(redirect_uri: str) -> None:
+    parsed = urlparse(redirect_uri)
+    if parsed.scheme != "http":
+        return
+    if parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
+        return
+    os.environ.setdefault("OAUTHLIB_INSECURE_TRANSPORT", "1")
 
 
 def google_auth_status(settings: Settings) -> GoogleAuthStatus:
@@ -62,24 +73,33 @@ def google_auth_status(settings: Settings) -> GoogleAuthStatus:
 def build_google_authorization_url(
     settings: Settings,
     redirect_uri: str,
-) -> tuple[str, str]:
+) -> tuple[str, str, str]:
     flow = _build_flow(settings, redirect_uri)
     authorization_url, state = flow.authorization_url(
         access_type="offline",
         include_granted_scopes="true",
         prompt="consent",
     )
-    return authorization_url, state
+    code_verifier = flow.code_verifier
+    if code_verifier is None:
+        raise GoogleAuthError(
+            "Google authorization flow did not generate a PKCE code verifier."
+        )
+    return authorization_url, state, code_verifier
 
 
 def complete_google_authorization(
     settings: Settings,
     redirect_uri: str,
     authorization_response: str,
+    code_verifier: str,
 ) -> None:
     flow = _build_flow(settings, redirect_uri)
     try:
-        flow.fetch_token(authorization_response=authorization_response)
+        flow.fetch_token(
+            authorization_response=authorization_response,
+            code_verifier=code_verifier,
+        )
     except Exception as exc:
         raise GoogleAuthError(f"Google authorization failed: {exc}") from exc
     settings.google_token_path.parent.mkdir(parents=True, exist_ok=True)
@@ -92,6 +112,7 @@ def _build_flow(settings: Settings, redirect_uri: str):
             f"Google credentials file not found: {settings.google_credentials_path}"
         )
     try:
+        enable_local_oauth_transport(redirect_uri)
         from google_auth_oauthlib.flow import Flow
 
         return Flow.from_client_secrets_file(

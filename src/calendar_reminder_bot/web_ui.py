@@ -45,6 +45,12 @@ class EditableSetting:
     kind: str = "text"
 
 
+@dataclass(frozen=True)
+class GoogleAuthorizationSession:
+    redirect_uri: str
+    code_verifier: str
+
+
 EDITABLE_SETTINGS: tuple[EditableSetting, ...] = (
     EditableSetting(
         "LOCAL_TIMEZONE", "Timezone", "IANA timezone name, such as America/Chicago."
@@ -132,7 +138,7 @@ def _build_handler(settings: Settings, repository: ReminderRepository):
         engine: ClassVar[ReminderEngine]
         sync_service: ClassVar[GoogleCalendarSyncService]
         sync_lock: ClassVar[threading.Lock]
-        google_auth_states: ClassVar[dict[str, str]]
+        google_auth_states: ClassVar[dict[str, GoogleAuthorizationSession]]
 
         def do_GET(self) -> None:
             route = urlparse(self.path).path
@@ -540,13 +546,16 @@ def _build_handler(settings: Settings, repository: ReminderRepository):
         def _start_google_auth(self) -> None:
             redirect_uri = self._google_redirect_uri()
             try:
-                authorization_url, state = build_google_authorization_url(
-                    self.settings, redirect_uri
+                authorization_url, state, code_verifier = (
+                    build_google_authorization_url(self.settings, redirect_uri)
                 )
             except GoogleAuthError as exc:
                 self._redirect("/google", error=str(exc))
                 return
-            self.google_auth_states[state] = redirect_uri
+            self.google_auth_states[state] = GoogleAuthorizationSession(
+                redirect_uri=redirect_uri,
+                code_verifier=code_verifier,
+            )
             self._redirect_external(authorization_url)
 
         def _google_callback(self) -> None:
@@ -560,8 +569,8 @@ def _build_handler(settings: Settings, repository: ReminderRepository):
                     "/google", error="Google authorization response is missing state."
                 )
                 return
-            redirect_uri = self.google_auth_states.pop(state, "")
-            if not redirect_uri:
+            session = self.google_auth_states.pop(state, None)
+            if session is None:
                 self._redirect(
                     "/google",
                     error="Google authorization session was not found or expired.",
@@ -570,8 +579,9 @@ def _build_handler(settings: Settings, repository: ReminderRepository):
             try:
                 complete_google_authorization(
                     self.settings,
-                    redirect_uri,
+                    session.redirect_uri,
                     self._absolute_url(),
+                    session.code_verifier,
                 )
             except GoogleAuthError as exc:
                 self._redirect("/google", error=str(exc))

@@ -9,6 +9,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from calendar_reminder_bot.calendar_sync.google_calendar import GOOGLE_CALENDAR_SCOPES
+from calendar_reminder_bot.google_auth import enable_local_oauth_transport
 from calendar_reminder_bot.config import SettingsError, load_settings
 
 
@@ -31,11 +32,12 @@ def main() -> int:
     from google_auth_oauthlib.flow import InstalledAppFlow
     from googleapiclient.discovery import build
 
+    auth_port = _auth_port()
+    enable_local_oauth_transport(f"http://127.0.0.1:{auth_port}/")
     flow = InstalledAppFlow.from_client_secrets_file(
         str(credentials_path),
         GOOGLE_CALENDAR_SCOPES,
     )
-    auth_port = _auth_port()
     print(f"Starting temporary OAuth callback server at http://127.0.0.1:{auth_port}/")
     credentials = flow.run_local_server(
         host="127.0.0.1",
