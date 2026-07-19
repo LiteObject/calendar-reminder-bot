@@ -60,6 +60,14 @@ CREATE TABLE IF NOT EXISTS reminder_items (
     FOREIGN KEY(source_event_id) REFERENCES source_events(id)
 );
 
+CREATE TABLE IF NOT EXISTS deleted_reminders (
+    reminder_id INTEGER PRIMARY KEY,
+    previous_status TEXT NOT NULL,
+    previous_snoozed_until TEXT,
+    deleted_at TEXT NOT NULL,
+    FOREIGN KEY(reminder_id) REFERENCES reminder_items(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS telegram_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     reminder_item_id INTEGER,
@@ -632,12 +640,72 @@ class ReminderRepository:
             )
             return cursor.rowcount > 0
 
-    def delete_reminder(self, reminder_id: int) -> bool:
+    def delete_reminder(self, reminder_id: int, now: datetime | None = None) -> bool:
+        now = _coerce_now(now)
         with self._connect() as connection:
-            cursor = connection.execute(
-                "DELETE FROM reminder_items WHERE id = ?", (reminder_id,)
+            row = connection.execute(
+                "SELECT status, snoozed_until FROM reminder_items WHERE id = ?",
+                (reminder_id,),
+            ).fetchone()
+            if row is None or row["status"] == "deleted":
+                return False
+            connection.execute(
+                """
+                INSERT INTO deleted_reminders (
+                    reminder_id, previous_status, previous_snoozed_until, deleted_at
+                )
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    reminder_id,
+                    row["status"],
+                    row["snoozed_until"],
+                    to_storage_datetime(now),
+                ),
             )
-            return cursor.rowcount > 0
+            connection.execute(
+                """
+                UPDATE reminder_items
+                SET status = 'deleted', snoozed_until = NULL, updated_at = ?
+                WHERE id = ?
+                """,
+                (to_storage_datetime(now), reminder_id),
+            )
+            return True
+
+    def restore_reminder(self, reminder_id: int, now: datetime | None = None) -> bool:
+        now = _coerce_now(now)
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT previous_status, previous_snoozed_until
+                FROM deleted_reminders
+                WHERE reminder_id = ?
+                """,
+                (reminder_id,),
+            ).fetchone()
+            if row is None:
+                return False
+            cursor = connection.execute(
+                """
+                UPDATE reminder_items
+                SET status = ?, snoozed_until = ?, updated_at = ?
+                WHERE id = ? AND status = 'deleted'
+                """,
+                (
+                    row["previous_status"],
+                    row["previous_snoozed_until"],
+                    to_storage_datetime(now),
+                    reminder_id,
+                ),
+            )
+            if cursor.rowcount == 0:
+                return False
+            connection.execute(
+                "DELETE FROM deleted_reminders WHERE reminder_id = ?",
+                (reminder_id,),
+            )
+            return True
 
     def record_reminded(self, reminder_ids: Sequence[int], now: datetime) -> None:
         if not reminder_ids:
@@ -694,6 +762,7 @@ class ReminderRepository:
                 WHERE source_events.provider = ?
                   AND source_events.id != ?
                   AND reminder_items.source_provider = ?
+                  AND reminder_items.status != 'deleted'
                   AND (
                     source_events.start_at = ?
                     OR (? IS NOT NULL AND source_events.occurrence_id = ?)
@@ -741,6 +810,7 @@ class ReminderRepository:
                 SELECT * FROM reminder_items
                 WHERE due_at = ?
                   AND (source_event_id IS NULL OR source_event_id != ?)
+                  AND status != 'deleted'
                   AND (
                     source_provider IS NULL
                     OR source_provider = ?

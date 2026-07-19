@@ -99,7 +99,12 @@ EDITABLE_SETTINGS: tuple[EditableSetting, ...] = (
     ),
 )
 
-SENSITIVE_KEYS = {"TELEGRAM_BOT_TOKEN", "GOOGLE_TOKEN_PATH", "GOOGLE_CREDENTIALS_PATH"}
+SENSITIVE_KEYS = {
+    "TELEGRAM_BOT_TOKEN",
+    "GOOGLE_TOKEN_PATH",
+    "GOOGLE_CREDENTIALS_PATH",
+    "WEB_UI_TOKEN",
+}
 
 
 class WebUIHandle:
@@ -177,6 +182,8 @@ def _build_handler(settings: Settings, repository: ReminderRepository):
                 self._update_reminder(form)
             elif route == "/reminders/action":
                 self._reminder_action(form)
+            elif route == "/reminders/restore":
+                self._restore_reminder(form)
             elif route == "/duplicates/delete":
                 self._delete_duplicate(form)
             elif route == "/google/start":
@@ -225,16 +232,22 @@ def _build_handler(settings: Settings, repository: ReminderRepository):
                 {_metric("Upcoming", len(upcoming))}
               </div>
             </section>
-            <section class="layout two">
-              <div class="panel">
-                <div class="panel-header"><h2>Current Work</h2><a class="link" href="/reminders">View all</a></div>
+                        <section class="layout dashboard-layout">
+                            <div class="panel dashboard-work-panel">
+                                <div class="panel-header"><div><p class="eyebrow">Action queue</p><h2>Current Work</h2></div><a class="link" href="/reminders">View all</a></div>
                 {self._reminder_table(active[:8], compact=True)}
               </div>
-              <div class="panel">
-                <div class="panel-header"><h2>Operations</h2><a class="link" href="/admin">Details</a></div>
-                {self._operation_buttons()}
-                <pre class="health">{_escape(build_health_report(self.settings, self.repository, "web UI"))}</pre>
-              </div>
+                            <aside class="dashboard-sidebar">
+                                <section class="panel">
+                                    <div class="panel-header"><div><p class="eyebrow">Maintenance</p><h2>Quick Actions</h2></div><a class="link" href="/admin">Admin</a></div>
+                                    {self._operation_buttons(include_backup_exports=False)}
+                                </section>
+                                <section class="panel">
+                                    <div class="panel-header"><div><p class="eyebrow">System</p><h2>Status</h2></div></div>
+                                    {_health_summary(self.settings)}
+                                    <p class="muted panel-footnote">Full diagnostics, backups, and exports are available in Admin.</p>
+                                </section>
+                            </aside>
             </section>
             """
             self._send_page("Dashboard", "dashboard", content)
@@ -359,44 +372,69 @@ def _build_handler(settings: Settings, repository: ReminderRepository):
                 download_link = f'<p class="notice inline">Download ready: <a href="/download/{safe_name}">{_escape(Path(download).name)}</a></p>'
             values = _read_config_values(self.settings.web_ui_config_path)
             config_path = self.settings.web_ui_config_path
-            form_controls = []
-            for setting in EDITABLE_SETTINGS:
-                value = values.get(
-                    setting.key, _setting_value(self.settings, setting.key)
-                )
-                form_controls.append(_setting_control(setting, value))
             sensitive_rows = "".join(
                 f"<tr><th>{_escape(key)}</th><td>{'configured' if values.get(key) else 'not shown'}</td></tr>"
                 for key in sorted(SENSITIVE_KEYS)
             )
-            disabled_note = ""
-            if config_path is None:
-                disabled_note = '<p class="warning">Settings editing is unavailable because WEB_UI_CONFIG_PATH is not configured.</p>'
-            elif not config_path.exists():
-                disabled_note = f'<p class="warning">Settings file not found: {_escape(str(config_path))}</p>'
+            config_available = config_path is not None and config_path.exists()
+            if config_available:
+                form_controls = []
+                for setting in EDITABLE_SETTINGS:
+                    value = values.get(
+                        setting.key, _setting_value(self.settings, setting.key)
+                    )
+                    form_controls.append(_setting_control(setting, value))
+                settings_content = f"""
+                <p class="muted">Changes are written to {_escape(str(config_path))}. Restart the container for runtime settings to reload.</p>
+                <form method="post" action="/settings" class="settings-form">
+                  {''.join(form_controls)}
+                  <button class="primary" type="submit">Save Settings</button>
+                </form>
+                """
+                settings_title = "Editable Settings"
+            else:
+                if config_path is None:
+                    unavailable_reason = "WEB_UI_CONFIG_PATH is not configured."
+                else:
+                    unavailable_reason = f"Settings file not found: {config_path}."
+                runtime_controls = "".join(
+                    _setting_snapshot(
+                        setting,
+                        values.get(
+                            setting.key, _setting_value(self.settings, setting.key)
+                        ),
+                    )
+                    for setting in EDITABLE_SETTINGS
+                )
+                settings_content = f"""
+                <div class="setting-unavailable" role="note">
+                  <strong>Settings editing is unavailable</strong>
+                  <p>{_escape(unavailable_reason)} Configure a valid settings file and restart the app to enable editing.</p>
+                </div>
+                <div class="setting-summary">
+                  <h3>Current Runtime Values</h3>
+                  {runtime_controls}
+                </div>
+                """
+                settings_title = "Runtime Settings"
             content = f"""
                         <section class="panel admin-actions">
-                            <div class="panel-header"><h2>Operations</h2></div>
+                            <div class="panel-header"><div><p class="eyebrow">Maintenance</p><h2>Operations</h2></div></div>
                             {self._operation_buttons()}
                             {download_link}
                         </section>
                         <section class="layout two admin-grid">
               <div class="panel">
-                <div class="panel-header"><h2>Editable Settings</h2></div>
-                <p class="muted">Changes are written to {_escape(str(config_path or 'no config file'))}. Restart the container for runtime settings to reload.</p>
-                {disabled_note}
-                <form method="post" action="/settings" class="settings-form">
-                  {''.join(form_controls)}
-                  <button type="submit" {'disabled' if disabled_note else ''}>Save Settings</button>
-                </form>
+                                <div class="panel-header"><div><p class="eyebrow">Configuration</p><h2>{settings_title}</h2></div></div>
+                                {settings_content}
               </div>
                             <aside class="admin-sidebar">
                                 <section class="panel">
-                                    <div class="panel-header"><h2>Health</h2></div>
+                                    <div class="panel-header"><div><p class="eyebrow">System</p><h2>Health</h2></div></div>
                                     <pre class="health">{_escape(build_health_report(self.settings, self.repository, "web UI"))}</pre>
                                 </section>
                                 <section class="panel">
-                                    <div class="panel-header"><h2>Runtime</h2></div>
+                                    <div class="panel-header"><div><p class="eyebrow">Environment</p><h2>Runtime</h2></div></div>
                                     <table class="kv"><tbody>
                                         <tr><th>Database</th><td>{_escape(str(self.settings.database_path))}</td></tr>
                                         <tr><th>Backup dir</th><td>{_escape(str(self.settings.backup_dir))}</td></tr>
@@ -495,7 +533,7 @@ def _build_handler(settings: Settings, repository: ReminderRepository):
                 success = self.repository.ignore_reminder(reminder_id, now)
                 label = "Ignored"
             elif action == "delete":
-                success = self.repository.delete_reminder(reminder_id)
+                success = self.repository.delete_reminder(reminder_id, now)
                 label = "Deleted"
             elif action == "snooze":
                 try:
@@ -513,6 +551,14 @@ def _build_handler(settings: Settings, repository: ReminderRepository):
                 self._redirect(_reminders_path(form), error="Unknown reminder action.")
                 return
             if success:
+                if action == "delete":
+                    self._redirect(
+                        _reminders_path(form),
+                        notice=f"Deleted reminder {reminder_id}.",
+                        undo_id=str(reminder_id),
+                        undo_path=_reminders_path(form),
+                    )
+                    return
                 self._redirect(
                     _reminders_path(form), notice=f"{label} reminder {reminder_id}."
                 )
@@ -520,6 +566,24 @@ def _build_handler(settings: Settings, repository: ReminderRepository):
             self._redirect(
                 _reminders_path(form),
                 error=f"Reminder {reminder_id} is not open or was not found.",
+            )
+
+        def _restore_reminder(self, form: dict[str, str]) -> None:
+            try:
+                reminder_id = int(form.get("id", ""))
+            except ValueError:
+                self._redirect(
+                    _restore_return_path(form.get("return_to", "")),
+                    error="Reminder id must be a number.",
+                )
+                return
+            path = _restore_return_path(form.get("return_to", ""))
+            if self.repository.restore_reminder(reminder_id, self.engine.now()):
+                self._redirect(path, notice=f"Restored reminder {reminder_id}.")
+                return
+            self._redirect(
+                path,
+                error=f"Reminder {reminder_id} could not be restored.",
             )
 
         def _delete_duplicate(self, form: dict[str, str]) -> None:
@@ -534,13 +598,16 @@ def _build_handler(settings: Settings, repository: ReminderRepository):
                     "/duplicates", error=f"Reminder {reminder_id} was not found."
                 )
                 return
-            if not self.repository.delete_reminder(reminder_id):
+            if not self.repository.delete_reminder(reminder_id, self.engine.now()):
                 self._redirect(
                     "/duplicates", error=f"Reminder {reminder_id} could not be deleted."
                 )
                 return
             self._redirect(
-                "/duplicates", notice=f"Deleted duplicate reminder {reminder_id}."
+                "/duplicates",
+                notice=f"Deleted duplicate reminder {reminder_id}.",
+                undo_id=str(reminder_id),
+                undo_path="/duplicates",
             )
 
         def _start_google_auth(self) -> None:
@@ -679,6 +746,9 @@ def _build_handler(settings: Settings, repository: ReminderRepository):
                 setting.key: form.get(setting.key, "").strip()
                 for setting in EDITABLE_SETTINGS
             }
+            existing = _read_config_values(config_path)
+            if not updates["WEB_UI_TOKEN"] and existing.get("WEB_UI_TOKEN"):
+                updates["WEB_UI_TOKEN"] = existing["WEB_UI_TOKEN"]
             try:
                 _write_config_values(config_path, updates)
             except OSError as exc:
@@ -689,14 +759,18 @@ def _build_handler(settings: Settings, repository: ReminderRepository):
                 notice="Settings saved. Restart the container to apply runtime changes.",
             )
 
-        def _operation_buttons(self) -> str:
-            return """
-            <div class="button-grid">
-                            <form method="post" action="/sync" data-busy-message="Running Google sync. This can take a moment." data-loading-text="Running Sync..."><button class="primary" type="submit">Run Sync</button></form>
-                            <form method="post" action="/backup"><button class="secondary" type="submit">Create Backup</button></form>
-                            <form method="post" action="/export"><button class="secondary" type="submit">Export JSON</button></form>
-            </div>
-            """
+        def _operation_buttons(self, include_backup_exports: bool = True) -> str:
+            buttons = [
+                '<form method="post" action="/sync" data-busy-message="Running Google sync. This can take a moment." data-loading-text="Running Sync..."><button class="primary" type="submit">Run Sync</button></form>'
+            ]
+            if include_backup_exports:
+                buttons.extend(
+                    [
+                        '<form method="post" action="/backup" data-busy-message="Creating a SQLite backup." data-loading-text="Creating Backup..."><button class="secondary" type="submit">Create Backup</button></form>',
+                        '<form method="post" action="/export" data-busy-message="Exporting reminder data." data-loading-text="Exporting JSON..."><button class="secondary" type="submit">Export JSON</button></form>',
+                    ]
+                )
+            return f'<div class="button-grid">{"".join(buttons)}</div>'
 
         def _reminder_table(
             self,
@@ -716,18 +790,24 @@ def _build_handler(settings: Settings, repository: ReminderRepository):
                 actions = (
                     ""
                     if compact
-                    else f"<td>{_action_forms(item, view, self.settings.timezone)}</td>"
+                    else f"""
+                    <td data-label="Actions" class="actions-cell">
+                      {_action_forms(item, view, self.settings.timezone)}
+                    </td>
+                    """
                 )
                 row_class = ' class="is-duplicate"' if is_duplicate else ""
                 rows.append(
-                    f'<tr{row_class}><td class="id">{item.id}</td><td>{_title_cell(item, is_duplicate)}</td><td class="due-cell">{_escape(due)}</td><td>{_status_badge(item.status)}</td>{actions}</tr>'
+                    f'<tr{row_class}><td data-label="ID" class="id">{item.id}</td><td data-label="Title" class="title-cell">{_title_cell(item, is_duplicate)}</td><td data-label="Due" class="due-cell">{_escape(due)}</td><td data-label="Status">{_status_badge(item.status)}</td>{actions}</tr>'
                 )
             action_heading = (
-                "" if compact else '<th class="actions-heading">Actions</th>'
+                ""
+                if compact
+                else '<th scope="col" class="actions-heading">Actions</th>'
             )
             return f"""
-            <div class="table-wrap"><table>
-              <thead><tr><th>ID</th><th>Title</th><th>Due</th><th>Status</th>{action_heading}</tr></thead>
+            <div class="table-wrap"><table class="reminder-table {'compact-table' if compact else ''}">
+              <thead><tr><th scope="col">ID</th><th scope="col">Title</th><th scope="col">Due</th><th scope="col">Status</th>{action_heading}</tr></thead>
               <tbody>{''.join(rows)}</tbody>
             </table></div>
             """
@@ -739,20 +819,22 @@ def _build_handler(settings: Settings, repository: ReminderRepository):
                 due = self.engine.format_item(item, now).split(" - ", maxsplit=1)[-1]
                 action = '<span class="pill">Keep</span>'
                 if index > 0:
+                    delete_fields = f'<input type="hidden" name="id" value="{item.id}">'
+                    delete_dialog = _delete_confirmation_dialog(
+                        item, "/duplicates/delete", delete_fields
+                    )
                     action = f"""
-                    <form method="post" action="/duplicates/delete">
-                      <input type="hidden" name="id" value="{item.id}">
-                      <button class="danger" type="submit">Delete</button>
-                    </form>
+                    <button class="danger" type="button" onclick="showDialog('delete-reminder-{item.id}', this)">Delete</button>
+                    {delete_dialog}
                     """
                 rows.append(
-                    f'<tr><td class="id">{item.id}</td><td>{_escape(item.title)}</td><td>{_escape(due)}</td><td>{_escape(item.status)}</td><td>{action}</td></tr>'
+                    f'<tr><td data-label="ID" class="id">{item.id}</td><td data-label="Title" class="title-cell">{_escape(item.title)}</td><td data-label="Due">{_escape(due)}</td><td data-label="Status">{_status_badge(item.status)}</td><td data-label="Action" class="actions-cell">{action}</td></tr>'
                 )
             return f"""
             <div class="duplicate-group">
               <div class="duplicate-heading"><h3>Group {group_number}</h3><span>{len(items)} reminders</span></div>
-              <div class="table-wrap"><table>
-                <thead><tr><th>ID</th><th>Title</th><th>Due</th><th>Status</th><th>Action</th></tr></thead>
+              <div class="table-wrap"><table class="reminder-table duplicate-table">
+                <thead><tr><th scope="col">ID</th><th scope="col">Title</th><th scope="col">Due</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
                 <tbody>{''.join(rows)}</tbody>
               </table></div>
             </div>
@@ -794,11 +876,22 @@ def _build_handler(settings: Settings, repository: ReminderRepository):
             query = parse_qs(urlparse(self.path).query)
             notice = query.get("notice", [""])[0]
             error = query.get("error", [""])[0]
+            undo_id = query.get("undo", [""])[0]
+            undo_path = _restore_return_path(query.get("undo_path", [""])[0])
             alert = ""
             if notice:
-                alert += f'<p class="notice">{_escape(notice)}</p>'
+                undo = ""
+                if undo_id.isdigit():
+                    undo = f"""
+                    <form method="post" action="/reminders/restore" class="inline-action">
+                      <input type="hidden" name="id" value="{_escape(undo_id)}">
+                      <input type="hidden" name="return_to" value="{_escape(undo_path)}">
+                      <button class="link-button" type="submit">Undo</button>
+                    </form>
+                    """
+                alert += f'<div class="notice" role="status" tabindex="-1" data-feedback="true">{_escape(notice)}{undo}</div>'
             if error:
-                alert += f'<p class="error">{_escape(error)}</p>'
+                alert += f'<div class="error" role="alert" tabindex="-1" data-feedback="true">{_escape(error)}</div>'
             body = _page_shell(
                 title, active, alert + content, self.settings.web_ui_token is not None
             )
@@ -810,6 +903,8 @@ def _build_handler(settings: Settings, repository: ReminderRepository):
             notice: str | None = None,
             error: str | None = None,
             download: str | None = None,
+            undo_id: str | None = None,
+            undo_path: str | None = None,
         ) -> None:
             params = {}
             if notice:
@@ -818,6 +913,10 @@ def _build_handler(settings: Settings, repository: ReminderRepository):
                 params["error"] = error
             if download:
                 params["download"] = download
+            if undo_id:
+                params["undo"] = undo_id
+            if undo_path:
+                params["undo_path"] = undo_path
             location = path
             if params:
                 separator = "&" if "?" in location else "?"
@@ -889,6 +988,28 @@ def _metric(label: str, value: int, tone: str = "") -> str:
     return f'<div class="metric {tone}"><span>{_escape(label)}</span><strong>{value}</strong></div>'
 
 
+def _health_summary(settings: Settings) -> str:
+    database_state = "Ready" if settings.database_path.is_file() else "Missing"
+    database_tone = "good" if database_state == "Ready" else "danger"
+    if not settings.google_sync_enabled:
+        sync_state = "Disabled"
+        sync_tone = "muted"
+    elif settings.google_sync_ready:
+        sync_state = "Ready"
+        sync_tone = "good"
+    else:
+        sync_state = "Needs setup"
+        sync_tone = "warning"
+    auth_state = "Basic Auth" if settings.web_ui_token else "Local only"
+    return f"""
+    <dl class="health-summary">
+      <div><dt>Database</dt><dd class="status-text {database_tone}">{database_state}</dd></div>
+      <div><dt>Google sync</dt><dd class="status-text {sync_tone}">{sync_state}</dd></div>
+      <div><dt>Access</dt><dd class="status-text muted">{auth_state}</dd></div>
+    </dl>
+    """
+
+
 def _view_tabs(active: str) -> str:
     tabs = [
         ("open", "Open"),
@@ -897,18 +1018,28 @@ def _view_tabs(active: str) -> str:
         ("upcoming", "Next 14 Days"),
         ("30d", "Next 30 Days"),
     ]
-    return (
-        '<nav class="tabs">'
-        + "".join(
-            f'<a class="{"active" if key == active else ""}" href="/reminders?view={key}">{label}</a>'
-            for key, label in tabs
-        )
-        + "</nav>"
+    links = "".join(
+        f'<a class="{"active" if key == active else ""}" href="/reminders?view={key}"{_aria_current(key, active)}>{label}</a>'
+        for key, label in tabs
     )
+    options = "".join(
+        f'<option value="/reminders?view={key}"{" selected" if key == active else ""}>{label}</option>'
+        for key, label in tabs
+    )
+    return f"""
+    <nav class="tabs" aria-label="Reminder range">{links}</nav>
+    <label class="mobile-view-select">View
+      <select aria-label="Reminder range" onchange="window.location.href = this.value">{options}</select>
+    </label>
+    """
 
 
 def _duplicate_item_ids(groups) -> set[int]:
     return {item.id for group in groups for item in group}
+
+
+def _aria_current(key: str, active: str) -> str:
+    return ' aria-current="page"' if key == active else ""
 
 
 def _title_cell(item, is_duplicate: bool) -> str:
@@ -932,6 +1063,27 @@ def _hidden_action_fields(reminder_id: int, action: str, view_input: str) -> str
     return f'<input type="hidden" name="id" value="{reminder_id}"><input type="hidden" name="action" value="{action}">{view_input}'
 
 
+def _delete_confirmation_dialog(item, form_action: str, hidden_fields: str) -> str:
+    dialog_id = f"delete-reminder-{item.id}"
+    heading_id = f"delete-heading-{item.id}"
+    return f"""
+        <dialog id="{dialog_id}" class="confirm-dialog" aria-labelledby="{heading_id}">
+            <form method="post" action="{_escape(form_action)}" class="dialog-form">
+                {hidden_fields}
+                <header>
+                    <h2 id="{heading_id}">Delete reminder?</h2>
+                    <button class="secondary icon-button" type="button" aria-label="Close" onclick="closeDialog('{dialog_id}')">x</button>
+                </header>
+                <p>Delete <strong>{_escape(item.title)}</strong>? You can undo this from the next confirmation message.</p>
+                <div class="dialog-actions">
+                    <button class="secondary" type="button" autofocus onclick="closeDialog('{dialog_id}')">Cancel</button>
+                    <button class="danger" type="submit">Delete permanently</button>
+                </div>
+            </form>
+        </dialog>
+        """
+
+
 def _snooze_dialog(item, view_input: str) -> str:
     reminder_id = item.id
     dialog_id = f"snooze-reminder-{reminder_id}"
@@ -951,7 +1103,7 @@ def _snooze_dialog(item, view_input: str) -> str:
             <div class="dialog-form snooze-dialog-body">
                 <header>
                     <h2>Snooze Reminder</h2>
-                    <button class="secondary icon-button" type="button" aria-label="Close" onclick="document.getElementById('{dialog_id}').close()">x</button>
+                    <button class="secondary icon-button" type="button" aria-label="Close" onclick="closeDialog('{dialog_id}')">x</button>
                 </header>
                 <p class="muted dialog-context">{_escape(item.title)}</p>
                 <div class="quick-snooze">{quick_forms}</div>
@@ -961,7 +1113,7 @@ def _snooze_dialog(item, view_input: str) -> str:
                     <button class="secondary" type="submit">Apply</button>
                 </form>
                 <div class="dialog-actions">
-                    <button class="secondary" type="button" onclick="document.getElementById('{dialog_id}').close()">Cancel</button>
+                    <button class="secondary" type="button" onclick="closeDialog('{dialog_id}')">Cancel</button>
                 </div>
             </div>
         </dialog>
@@ -978,18 +1130,19 @@ def _more_dialog(item, view_input: str) -> str:
             <div class="dialog-form more-dialog-body">
                 <header>
                     <h2>More Actions</h2>
-                    <button class="secondary icon-button" type="button" aria-label="Close" onclick="document.getElementById('{dialog_id}').close()">x</button>
+                    <button class="secondary icon-button" type="button" aria-label="Close" onclick="closeDialog('{dialog_id}')">x</button>
                 </header>
                 <p class="muted dialog-context">{_escape(item.title)}</p>
                 <div class="more-dialog-actions">
                     <form method="post" action="/reminders/action">{ignore_fields}<button class="secondary" type="submit">Ignore</button></form>
-                    <form method="post" action="/reminders/action">{delete_fields}<button class="danger" type="submit">Delete</button></form>
+                    <button class="danger" type="button" onclick="showDeleteDialog('delete-reminder-{reminder_id}', 'more-reminder-{reminder_id}', 'more-trigger-{reminder_id}')">Delete</button>
                 </div>
                 <div class="dialog-actions">
-                    <button class="secondary" type="button" onclick="document.getElementById('{dialog_id}').close()">Cancel</button>
+                    <button class="secondary" type="button" onclick="closeDialog('{dialog_id}')">Cancel</button>
                 </div>
             </div>
         </dialog>
+        {_delete_confirmation_dialog(item, "/reminders/action", delete_fields)}
         """
 
 
@@ -999,11 +1152,11 @@ def _action_forms(item, view: str, display_timezone) -> str:
     return f"""
     <div class="actions">
             <div class="action-main">
-                <button class="secondary" type="button" onclick="document.getElementById('edit-reminder-{reminder_id}').showModal()">Edit</button>
+                <button id="edit-trigger-{reminder_id}" class="secondary" type="button" onclick="showDialog('edit-reminder-{reminder_id}', this)">Edit</button>
                 <form method="post" action="/reminders/action"><input type="hidden" name="id" value="{reminder_id}"><input type="hidden" name="action" value="done">{view_input}<button class="primary" type="submit">Done</button></form>
             </div>
-            <button class="secondary" type="button" onclick="document.getElementById('snooze-reminder-{reminder_id}').showModal()">Snooze</button>
-            <button class="secondary" type="button" onclick="document.getElementById('more-reminder-{reminder_id}').showModal()">More</button>
+            <button id="snooze-trigger-{reminder_id}" class="secondary" type="button" onclick="showDialog('snooze-reminder-{reminder_id}', this)">Snooze</button>
+            <button id="more-trigger-{reminder_id}" class="secondary" type="button" onclick="showDialog('more-reminder-{reminder_id}', this)">More</button>
       {_more_dialog(item, view_input)}
       {_snooze_dialog(item, view_input)}
       {_edit_dialog(item, view, display_timezone)}
@@ -1028,7 +1181,7 @@ def _edit_dialog(item, view: str, display_timezone) -> str:
                 <input type="hidden" name="view" value="{_escape(view)}">
                 <header>
                     <h2>Edit Reminder</h2>
-                    <button class="secondary icon-button" type="button" aria-label="Close" onclick="document.getElementById('{dialog_id}').close()">x</button>
+                    <button class="secondary icon-button" type="button" aria-label="Close" onclick="closeDialog('{dialog_id}')">x</button>
                 </header>
                 <label for="{title_id}">
                     Title
@@ -1044,7 +1197,7 @@ def _edit_dialog(item, view: str, display_timezone) -> str:
                 </label>
                 {source_warning}
                 <div class="dialog-actions">
-                    <button class="secondary" type="button" onclick="document.getElementById('{dialog_id}').close()">Cancel</button>
+                    <button class="secondary" type="button" onclick="closeDialog('{dialog_id}')">Cancel</button>
                     <button class="primary" type="submit">Save</button>
                 </div>
             </form>
@@ -1063,6 +1216,16 @@ def _reminders_path(form: dict[str, str]) -> str:
     return f"/reminders?view={quote(view)}"
 
 
+def _restore_return_path(value: str) -> str:
+    parsed = urlparse(value or "")
+    if parsed.path == "/duplicates":
+        return "/duplicates"
+    if parsed.path == "/reminders":
+        query = parse_qs(parsed.query)
+        return _reminders_path({"view": query.get("view", ["open"])[0]})
+    return "/reminders?view=open"
+
+
 def _setting_control(setting: EditableSetting, value: str) -> str:
     safe_value = _escape(value)
     if setting.kind == "bool":
@@ -1074,12 +1237,32 @@ def _setting_control(setting: EditableSetting, value: str) -> str:
         """
     else:
         input_type = "password" if setting.kind == "password" else "text"
-        control = f'<input type="{input_type}" name="{setting.key}" id="{setting.key}" value="{safe_value}">'
+        if setting.kind == "password":
+            control = f'<input type="password" name="{setting.key}" id="{setting.key}" value="" placeholder="Leave blank to keep current token" autocomplete="new-password">'
+        else:
+            control = f'<input type="{input_type}" name="{setting.key}" id="{setting.key}" value="{safe_value}">'
     return f"""
     <label class="setting-row" for="{setting.key}">
       <span><strong>{_escape(setting.label)}</strong><small>{_escape(setting.description)}</small></span>
       {control}
     </label>
+    """
+
+
+def _setting_snapshot(setting: EditableSetting, value: str) -> str:
+    if setting.kind == "password":
+        display_value = "Configured" if value else "Not configured"
+    elif setting.kind == "bool":
+        display_value = (
+            "Enabled" if value.lower() in {"1", "true", "yes", "on"} else "Disabled"
+        )
+    else:
+        display_value = value or "Not configured"
+    return f"""
+    <div class="setting-row setting-readonly">
+      <span><strong>{_escape(setting.label)}</strong><small>{_escape(setting.description)}</small></span>
+      <output>{_escape(display_value)}</output>
+    </div>
     """
 
 
@@ -1092,7 +1275,7 @@ def _page_shell(title: str, active: str, content: str, auth_enabled: bool) -> st
         ("admin", "/admin", "Admin"),
     ]
     nav_links = "".join(
-        f'<a class="{"active" if key == active else ""}" href="{href}">{label}</a>'
+        f'<a class="{"active" if key == active else ""}" href="{href}"{_aria_current(key, active)}>{label}</a>'
         for key, href, label in nav
     )
     auth_text = "Basic Auth" if auth_enabled else "Localhost only"
@@ -1112,7 +1295,11 @@ def _page_shell(title: str, active: str, content: str, auth_enabled: bool) -> st
                         <h1>Calendar Reminder Bot</h1>
                         <span>{auth_text}</span>
                     </div>
-                    <nav>{nav_links}</nav>
+                                        <nav class="desktop-nav" aria-label="Primary">{nav_links}</nav>
+                                        <details class="mobile-nav">
+                                            <summary>Menu</summary>
+                                            <nav aria-label="Primary">{nav_links}</nav>
+                                        </details>
         </div>
       </header>
             <main>{content}</main>
@@ -1126,6 +1313,52 @@ def _page_shell(title: str, active: str, content: str, auth_enabled: bool) -> st
                 </div>
             </div>
             <script>
+                function showDialog(id, trigger) {{
+                    const dialog = document.getElementById(id);
+                    if (!dialog) {{
+                        return;
+                    }}
+                    if (trigger && trigger.id) {{
+                        dialog.dataset.returnFocus = trigger.id;
+                    }}
+                    dialog.showModal();
+                }}
+
+                function showDeleteDialog(id, parentId, returnFocusId) {{
+                    const dialog = document.getElementById(id);
+                    const parent = document.getElementById(parentId);
+                    if (!dialog) {{
+                        return;
+                    }}
+                    dialog.dataset.returnFocus = returnFocusId || "";
+                    if (parent && parent.open) {{
+                        parent.close();
+                    }}
+                    dialog.showModal();
+                }}
+
+                function closeDialog(id) {{
+                    const dialog = document.getElementById(id);
+                    if (dialog) {{
+                        dialog.close();
+                    }}
+                }}
+
+                document.querySelectorAll("dialog").forEach(function (dialog) {{
+                    dialog.addEventListener("close", function () {{
+                        const triggerId = dialog.dataset.returnFocus;
+                        const trigger = triggerId ? document.getElementById(triggerId) : null;
+                        if (trigger) {{
+                            trigger.focus();
+                        }}
+                    }});
+                }});
+
+                const feedback = document.querySelector("[data-feedback='true']");
+                if (feedback) {{
+                    feedback.focus();
+                }}
+
                 document.addEventListener("submit", function (event) {{
                     const form = event.target;
                     if (!(form instanceof HTMLFormElement)) {{

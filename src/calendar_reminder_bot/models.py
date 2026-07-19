@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Literal
 
-ReminderStatus = Literal["open", "complete", "snoozed", "ignored"]
+ReminderStatus = Literal["open", "complete", "snoozed", "ignored", "deleted"]
 
 
 def to_storage_datetime(value: datetime | None) -> str | None:

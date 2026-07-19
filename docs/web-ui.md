@@ -22,8 +22,8 @@ The compose file binds the port to `127.0.0.1`, so it is only reachable from thi
 
 - View open, due today, overdue, and upcoming reminder counts.
 - Add reminders with the same parser used by Telegram.
-- Edit reminder title, due date, and notes, or mark reminders done, snooze, ignore, or delete.
-- Review duplicate reminder groups and delete extra rows.
+- Edit reminder title, due date, and notes, or mark reminders done, snooze, ignore, or delete. Deletes require confirmation and can be reversed with the immediate Undo action.
+- Review duplicate reminder groups and delete extra rows with the same confirmation and Undo flow.
 - Authorize Google Calendar and check available calendar IDs.
 - Use the Admin page to run Google sync, create SQLite backups, and export JSON.
 - Download generated backup/export files from Admin.
@@ -34,7 +34,7 @@ The compose file binds the port to `127.0.0.1`, so it is only reachable from thi
 
 The Duplicates page groups open and snoozed reminders with the same normalized title and local due date. The first row is kept by default, preferring snoozed reminders over open reminders, then older reminders over newer reminders. Extra rows can be removed with the Delete button.
 
-Google sync also checks for matching existing reminders before creating a new reminder, including title/date matches when a calendar-specific event ID differs.
+Google sync also checks for matching existing reminders before creating a new reminder, including title/date matches when a calendar-specific event ID differs. Soft-deleted reminders are excluded from that matching so a later calendar import can recreate them.
 
 ## Google Authorization
 
@@ -44,7 +44,7 @@ After authorization, choose **Check Calendars** to verify access and see calenda
 
 ## Admin
 
-The Admin page combines operations, health, runtime details, and settings. It edits non-secret settings only and does not expose Telegram bot tokens or Google OAuth token contents.
+The Admin page combines operations, health, runtime details, and settings. It edits non-secret settings only when `WEB_UI_CONFIG_PATH` points to a writable configuration file; otherwise it shows the current runtime values as read-only. It does not expose Telegram bot tokens or Google OAuth token contents.
 
 Most settings are read only at container startup. After saving settings in the UI, restart the container:
 
